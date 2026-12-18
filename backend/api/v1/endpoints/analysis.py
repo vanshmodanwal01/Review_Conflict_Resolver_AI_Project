@@ -1,7 +1,8 @@
 """Analysis Execution and Summary Endpoints"""
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Body, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from backend.api.deps import DbSession
+from backend.core.database import SessionLocal
 from backend.services.analysis_service import AnalysisService, analysis_service
 from backend.services.product_service import ProductService
 from backend.models.analysis import AnalysisJob
@@ -14,11 +15,26 @@ from backend.schemas.analysis import (
 
 router = APIRouter(prefix="/analysis", tags=["Analysis"])
 
+
+async def _run_analysis_background(product_id: str, job_id: str, force_refresh: bool):
+    """Runs product analysis inside its own dedicated database session."""
+    db = SessionLocal()
+    try:
+        await analysis_service.process_product_analysis(
+            db=db,
+            product_id=product_id,
+            job_id=job_id,
+            force_refresh=force_refresh
+        )
+    finally:
+        db.close()
+
+
 @router.post("/{product_id}", response_model=AnalysisJobResponse)
 async def trigger_analysis(
     product_id: str,
-    request: AnalysisTriggerRequest,
     background_tasks: BackgroundTasks,
+    request: AnalysisTriggerRequest = Body(default_factory=AnalysisTriggerRequest),
     db: Session = DbSession
 ):
     """
@@ -39,10 +55,9 @@ async def trigger_analysis(
     db.commit()
     db.refresh(job)
 
-    # Schedule task in background or execute directly
+    # Schedule task in background with a dedicated session
     background_tasks.add_task(
-        analysis_service.process_product_analysis,
-        db=db,
+        _run_analysis_background,
         product_id=product_id,
         job_id=job.id,
         force_refresh=request.force_refresh

@@ -1,12 +1,12 @@
 import { clsx } from 'clsx';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
-import type { ConflictGroup } from '../types';
+import type { ConflictGroupSummary } from '../types';
 import AspectBadge from './AspectBadge';
 
 interface Props {
-  conflict: ConflictGroup;
-  productId: number;
+  conflict: ConflictGroupSummary;
+  productId: string;
 }
 
 function ScoreBar({ score }: { score: number }) {
@@ -26,7 +26,7 @@ function ScoreBar({ score }: { score: number }) {
 export default function ConflictCard({ conflict, productId }: Props) {
   return (
     <Link
-      to={`/products/${productId}/conflicts/${conflict.id}`}
+      to={`/products/${productId}/conflicts/${conflict.conflict_id}`}
       className="block bg-gray-900 border border-gray-800 rounded-xl p-4 hover:border-brand-600 transition-colors group"
     >
       <div className="flex items-start justify-between gap-3">
@@ -34,11 +34,16 @@ export default function ConflictCard({ conflict, productId }: Props) {
           <AlertTriangle className="w-4 h-4 text-orange-400 flex-shrink-0 mt-0.5" />
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <AspectBadge aspect={conflict.aspect} sentiment="conflict" />
-              <span className="text-xs text-gray-500 capitalize">{conflict.conflict_type.replace(/_/g, ' ')}</span>
+              <AspectBadge aspect={conflict.aspect_category.replace(/_/g, ' ')} sentiment="conflict" />
+              <span className="text-xs text-gray-500 capitalize">{conflict.status}</span>
+              {conflict.has_explanation && (
+                <span className="text-xs bg-brand-900/50 text-brand-300 border border-brand-700/50 px-2 py-0.5 rounded-full">
+                  AI Explained
+                </span>
+              )}
             </div>
-            {conflict.description && (
-              <p className="text-sm text-gray-400 mt-1 line-clamp-2">{conflict.description}</p>
+            {conflict.headline && (
+              <p className="text-sm text-gray-300 mt-1.5 line-clamp-2">{conflict.headline}</p>
             )}
           </div>
         </div>
@@ -48,7 +53,9 @@ export default function ConflictCard({ conflict, productId }: Props) {
       <div className="mt-3 space-y-1">
         <div className="flex justify-between text-xs text-gray-500 mb-1">
           <span>Conflict intensity</span>
-          <span className="text-orange-400">{conflict.positive_count}+ vs {conflict.negative_count}−</span>
+          <span className="text-orange-400">
+            {conflict.positive_review_count}+ vs {conflict.negative_review_count}−
+          </span>
         </div>
         <ScoreBar score={conflict.conflict_score} />
       </div>

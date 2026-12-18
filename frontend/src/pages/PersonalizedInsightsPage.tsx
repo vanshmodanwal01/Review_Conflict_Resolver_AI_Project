@@ -1,21 +1,20 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, User, Zap, Info } from 'lucide-react';
+import { ArrowLeft, User, Zap, Info, AlertTriangle } from 'lucide-react';
 import { getPersonalizedInsights } from '../api/client';
 import type { PersonalizedInsight } from '../types';
 import LoadingSpinner from '../components/LoadingSpinner';
 
-const USE_CASES = ['casual_browsing', 'office_work', 'content_creation', 'gaming', 'programming', 'video_editing', 'student'];
+const USE_CASES = ['office_work', 'content_creation', 'software_development', 'gaming', 'college_study', 'casual'];
 const INTENSITIES = ['low', 'medium', 'high'];
-const VARIANTS = ['8GB RAM', '16GB RAM', '32GB RAM', 'Base model', 'Pro model', 'Entry level'];
+const VARIANTS = ['16GB RAM', '32GB RAM', '3.5K OLED', 'FHD+', '8GB RAM', 'RTX 4070'];
 
 export default function PersonalizedInsightsPage() {
   const { productId } = useParams<{ productId: string }>();
-  const id = Number(productId);
   const navigate = useNavigate();
 
-  const [useCase, setUseCase] = useState('');
-  const [intensity, setIntensity] = useState('');
+  const [useCase, setUseCase] = useState('content_creation');
+  const [intensity, setIntensity] = useState('high');
   const [variant, setVariant] = useState('');
   const [insight, setInsight] = useState<PersonalizedInsight | null>(null);
   const [loading, setLoading] = useState(false);
@@ -23,20 +22,21 @@ export default function PersonalizedInsightsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!useCase) return;
+    if (!productId || !useCase) return;
     setLoading(true);
     setError('');
     setInsight(null);
     try {
       const r = await getPersonalizedInsights({
-        product_id: id,
-        use_case: useCase || undefined,
-        usage_intensity: intensity || undefined,
-        variant: variant || undefined,
+        product_id: productId,
+        intended_use_case: useCase,
+        usage_intensity: intensity || 'medium',
+        target_variant: variant || undefined,
+        priority_aspects: ['battery', 'performance', 'thermals_and_noise', 'display'],
       });
       setInsight(r.data);
     } catch {
-      setError('Could not load personalized insights. Ensure analysis has been run.');
+      setError('Could not load personalized insights. Ensure the backend is running and analysis has been executed.');
     } finally {
       setLoading(false);
     }
@@ -45,8 +45,8 @@ export default function PersonalizedInsightsPage() {
   return (
     <div className="min-h-screen bg-gray-950 pt-14">
       <div className="max-w-2xl mx-auto px-4 py-8">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-gray-500 hover:text-white text-sm mb-6 transition-colors">
-          <ArrowLeft className="w-4 h-4" /> Back
+        <button onClick={() => navigate(`/products/${productId}`)} className="flex items-center gap-1 text-gray-500 hover:text-white text-sm mb-6 transition-colors">
+          <ArrowLeft className="w-4 h-4" /> Back to Product
         </button>
 
         <div className="flex items-center gap-3 mb-2">
@@ -54,7 +54,7 @@ export default function PersonalizedInsightsPage() {
           <h1 className="text-xl font-bold text-white">Personalized Insights</h1>
         </div>
         <p className="text-gray-500 text-sm mb-8">
-          Tell us your use case and we'll filter the conflicts that matter most to you.
+          Tell us your use case and we'll evaluate detected product conflicts specifically for your profile.
         </p>
 
         <form onSubmit={handleSubmit} className="bg-gray-900 border border-gray-800 rounded-2xl p-6 mb-6 space-y-5">
@@ -99,7 +99,9 @@ export default function PersonalizedInsightsPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Specific variant <span className="text-gray-600 font-normal">(optional)</span></label>
+            <label className="block text-sm font-medium text-gray-300 mb-2">
+              Specific variant <span className="text-gray-600 font-normal">(optional)</span>
+            </label>
             <div className="flex flex-wrap gap-2">
               {VARIANTS.map(v => (
                 <button
@@ -134,52 +136,53 @@ export default function PersonalizedInsightsPage() {
           <div className="space-y-5">
             {/* Recommendation */}
             <div className="bg-brand-900/20 border border-brand-800 rounded-2xl p-5">
-              <div className="flex items-center gap-2 mb-3">
+              <div className="flex items-center gap-2 mb-3 flex-wrap">
                 <Zap className="w-4 h-4 text-brand-400" />
-                <h2 className="font-semibold text-brand-300 text-sm">Recommendation</h2>
-                <span className="ml-auto text-xs text-gray-500 capitalize">{insight.confidence} confidence</span>
+                <h2 className="font-semibold text-brand-300 text-sm capitalize">
+                  {insight.overall_recommendation_tier.replace(/_/g, ' ')}
+                </h2>
+                <span className="ml-auto text-xs text-gray-500">
+                  Confidence: {(insight.confidence_score * 100).toFixed(0)}%
+                </span>
               </div>
-              <p className="text-gray-200 text-sm leading-relaxed">{insight.recommendation}</p>
+              <p className="text-xs text-gray-400 mb-2">{insight.user_profile_summary}</p>
+              <p className="text-gray-200 text-sm leading-relaxed">{insight.advisory_summary}</p>
             </div>
 
-            {/* Advice points */}
-            {insight.advice?.length > 0 && (
-              <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
-                <h2 className="text-sm font-semibold text-gray-300 mb-3">Key Considerations</h2>
-                <ul className="space-y-2">
-                  {insight.advice.map((a, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-gray-300">
-                      <span className="text-brand-400 font-bold mt-0.5">·</span> {a}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* Relevant conflicts */}
-            {insight.relevant_conflicts?.length > 0 && (
+            {/* Aspect Advisories */}
+            {insight.aspect_advisories?.length > 0 && (
               <div>
-                <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">Conflicts Relevant to You</h2>
+                <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">
+                  Aspect Advisories
+                </h2>
                 <div className="space-y-3">
-                  {insight.relevant_conflicts.map((c) => (
-                    <div key={c.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4">
+                  {insight.aspect_advisories.map((adv, idx) => (
+                    <div key={idx} className="bg-gray-900 border border-gray-800 rounded-xl p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-xs bg-orange-900/50 border border-orange-700 text-orange-300 px-2 py-0.5 rounded-full capitalize">{c.aspect}</span>
-                        <span className="text-xs text-gray-500">Score: {(c.conflict_score * 100).toFixed(0)}%</span>
+                        <AlertTriangle className="w-4 h-4 text-orange-400" />
+                        <span className="text-sm font-medium text-white capitalize">
+                          {adv.aspect.replace(/_/g, ' ')}
+                        </span>
+                        <span className="ml-auto text-xs px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 capitalize">
+                          Risk: {adv.risk_level} · {adv.predicted_experience}
+                        </span>
                       </div>
-                      {c.description && <p className="text-sm text-gray-400">{c.description}</p>}
+                      <p className="text-sm text-gray-300 leading-relaxed">{adv.explanation}</p>
+                      {adv.relevant_evidence_quote && (
+                        <p className="text-xs text-gray-400 italic mt-2 border-l-2 border-gray-700 pl-2">
+                          "{adv.relevant_evidence_quote}"
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            {insight.relevant_conflicts?.length === 0 && (
-              <div className="flex items-center gap-2 text-sm text-gray-500 bg-gray-900 border border-gray-800 rounded-xl p-4">
-                <Info className="w-4 h-4" />
-                No specific conflicts found for your use case. This product looks generally suitable for you.
-              </div>
-            )}
+            <div className="flex items-start gap-2 text-xs text-gray-500 bg-gray-900 border border-gray-800 rounded-xl p-4">
+              <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>{insight.disclaimer}</span>
+            </div>
           </div>
         )}
       </div>

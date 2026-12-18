@@ -1,39 +1,44 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, AlertTriangle, Info } from 'lucide-react';
-import { getConflicts, getProduct, getProductReviews } from '../api/client';
-import type { ConflictGroup, Product, Review } from '../types';
+import { getConflicts, getProduct } from '../api/client';
+import type { ConflictGroupSummary, Product } from '../types';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ConflictCard from '../components/ConflictCard';
 
 export default function ConflictExplorerPage() {
   const { productId } = useParams<{ productId: string }>();
-  const id = Number(productId);
   const navigate = useNavigate();
 
   const [product, setProduct] = useState<Product | null>(null);
-  const [conflicts, setConflicts] = useState<ConflictGroup[]>([]);
+  const [conflicts, setConflicts] = useState<ConflictGroupSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!productId) return;
     Promise.all([
-      getProduct(id),
-      getConflicts(id),
-      getProductReviews(id).catch(() => ({ data: [] as Review[] })),
+      getProduct(productId),
+      getConflicts(productId),
     ])
       .then(([p, c]) => { setProduct(p.data); setConflicts(c.data || []); })
       .catch(() => setError('Failed to load conflicts. Run analysis first.'))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [productId]);
 
-  if (loading) return <div className="min-h-screen bg-gray-950 pt-14 flex items-center justify-center"><LoadingSpinner size="lg" label="Loading conflicts…" /></div>;
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-950 pt-14 flex items-center justify-center">
+        <LoadingSpinner size="lg" label="Loading conflicts…" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-950 pt-14">
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-gray-500 hover:text-white text-sm mb-6 transition-colors">
-          <ArrowLeft className="w-4 h-4" /> Back
+        <button onClick={() => navigate(`/products/${productId}`)} className="flex items-center gap-1 text-gray-500 hover:text-white text-sm mb-6 transition-colors">
+          <ArrowLeft className="w-4 h-4" /> Back to Product
         </button>
 
         <div className="flex items-center gap-3 mb-2">
@@ -41,7 +46,7 @@ export default function ConflictExplorerPage() {
           <h1 className="text-xl font-bold text-white">Conflict Explorer</h1>
         </div>
         <p className="text-gray-500 text-sm mb-8">
-          {product?.name} · {conflicts.length} conflicts detected
+          {product?.title} · {conflicts.length} conflicts detected
         </p>
 
         {error && (
@@ -59,7 +64,7 @@ export default function ConflictExplorerPage() {
 
         <div className="space-y-3">
           {conflicts.map(c => (
-            <ConflictCard key={c.id} conflict={c} productId={id} />
+            <ConflictCard key={c.conflict_id} conflict={c} productId={productId!} />
           ))}
         </div>
       </div>

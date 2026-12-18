@@ -1,4 +1,13 @@
 import axios from 'axios';
+import type {
+  Product,
+  Review,
+  AnalysisJob,
+  AnalysisSummary,
+  ConflictGroupSummary,
+  ConflictGroupDetail,
+  PersonalizedInsight,
+} from '../types';
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
 
@@ -9,40 +18,42 @@ export const api = axios.create({
 });
 
 // ---- Products ----
-export const searchProducts = (query: string, category?: string) =>
-  api.get('/products/search', { params: { q: query, category } });
+export const searchProducts = (query: string, category = 'laptops', limit = 10) =>
+  api.post<Product[]>('/products/search', { query, category, limit });
 
-export const getProduct = (productId: number) =>
-  api.get(`/products/${productId}`);
+export const getProduct = (productId: string) =>
+  api.get<Product>(`/products/${productId}`);
 
-export const listProducts = (skip = 0, limit = 20) =>
-  api.get('/products/', { params: { skip, limit } });
+export const listProducts = (limit = 50, category = 'laptops') =>
+  api.get<Product[]>('/products', { params: { category, limit } });
 
 // ---- Reviews ----
-export const getProductReviews = (productId: number, skip = 0, limit = 50) =>
-  api.get('/reviews/', { params: { product_id: productId, skip, limit } });
+export const getProductReviews = (productId: string, limit = 50, offset = 0) =>
+  api.get<Review[]>(`/reviews/${productId}`, { params: { limit, offset } });
 
 // ---- Analysis ----
-export const triggerAnalysis = (productId: number) =>
-  api.post(`/analysis/${productId}`);
+export const triggerAnalysis = (productId: string, forceRefresh = false) =>
+  api.post<AnalysisJob>(`/analysis/${productId}`, { force_refresh: forceRefresh });
 
 export const getAnalysisJob = (jobId: string) =>
-  api.get(`/analysis/job/${jobId}`);
+  api.get<AnalysisJob>(`/analysis/job/${jobId}`);
 
-export const getAnalysisSummary = (productId: number) =>
-  api.get(`/analysis/summary/${productId}`);
+export const getAnalysisSummary = (productId: string) =>
+  api.get<AnalysisSummary>(`/analysis/summary/${productId}`);
 
 // ---- Conflicts ----
-export const getConflicts = (productId: number) =>
-  api.get('/conflicts/', { params: { product_id: productId } });
+export const getConflicts = (productId: string) =>
+  api.get<ConflictGroupSummary[]>(`/conflicts/${productId}`);
 
-export const getConflictDetail = (conflictId: number) =>
-  api.get(`/conflicts/${conflictId}`);
+export const getConflictDetail = (conflictId: string) =>
+  api.get<ConflictGroupDetail>(`/conflicts/details/${conflictId}`);
 
 // ---- Insights ----
-export const getPersonalizedInsights = (params: {
-  product_id: number;
-  use_case?: string;
+export const getPersonalizedInsights = (payload: {
+  product_id: string;
+  target_variant?: string;
+  intended_use_case: string;
   usage_intensity?: string;
-  variant?: string;
-}) => api.get('/insights/personalized', { params });
+  environment?: string;
+  priority_aspects?: string[];
+}) => api.post<PersonalizedInsight>('/insights/personalized', payload);

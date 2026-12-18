@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Laptop, ChevronRight, BarChart2, AlertTriangle,
-  ArrowLeft, RefreshCw, CheckCircle, Clock, XCircle, Star
+  ArrowLeft, RefreshCw, CheckCircle, Clock, XCircle, Star, User
 } from 'lucide-react';
 import { getProduct, getAnalysisSummary, triggerAnalysis, getAnalysisJob, getProductReviews } from '../api/client';
 import type { Product, AnalysisSummary, Review } from '../types';
@@ -12,7 +12,6 @@ type JobStatus = 'idle' | 'pending' | 'running' | 'completed' | 'failed';
 
 export default function ProductDetailPage() {
   const { productId } = useParams<{ productId: string }>();
-  const id = Number(productId);
   const navigate = useNavigate();
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -25,66 +24,83 @@ export default function ProductDetailPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!id) return;
+    if (!productId) return;
+    setLoading(true);
     Promise.all([
-      getProduct(id),
-      getAnalysisSummary(id).catch(() => ({ data: null })),
-      getProductReviews(id).catch(() => ({ data: [] })),
+      getProduct(productId),
+      getAnalysisSummary(productId).catch(() => ({ data: null })),
+      getProductReviews(productId).catch(() => ({ data: [] })),
     ])
       .then(([pRes, sRes, rRes]) => {
         setProduct(pRes.data);
         setSummary(sRes.data);
         setReviews(rRes.data || []);
       })
-      .catch(() => setError('Failed to load product.'))
+      .catch(() => setError('Failed to load product. Make sure the backend is running.'))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [productId]);
 
   // Poll job status
   useEffect(() => {
-    if (!jobId || jobStatus === 'completed' || jobStatus === 'failed') return;
+    if (!productId || !jobId || jobStatus === 'completed' || jobStatus === 'failed') return;
     const timer = setInterval(async () => {
       try {
         const r = await getAnalysisJob(jobId);
         const job = r.data;
         if (job.status === 'completed') {
           setJobStatus('completed');
-          setStatusMsg('Analysis complete!');
+          setStatusMsg(`Analysis complete! (${job.detected_conflicts} conflicts detected)`);
           clearInterval(timer);
-          // Reload summary
-          const sr = await getAnalysisSummary(id);
+          const sr = await getAnalysisSummary(productId);
           setSummary(sr.data);
         } else if (job.status === 'failed') {
           setJobStatus('failed');
-          setStatusMsg(job.message || 'Analysis failed.');
+          setStatusMsg(job.error_message || 'Analysis failed.');
           clearInterval(timer);
         } else {
-          setStatusMsg(job.message || 'Processing…');
+          setStatusMsg(`Processing (${job.progress_percent}%)…`);
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore transient poll error */
+      }
     }, 2000);
     return () => clearInterval(timer);
-  }, [jobId, jobStatus, id]);
+  }, [jobId, jobStatus, productId]);
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = async (forceRefresh = false) => {
+    if (!productId) return;
     setJobStatus('pending');
     setStatusMsg('Starting analysis…');
     try {
-      const r = await triggerAnalysis(id);
+      const r = await triggerAnalysis(productId, forceRefresh);
       setJobId(r.data.job_id);
       setJobStatus('running');
       setStatusMsg('Analysis running…');
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setJobStatus('failed');
-      setStatusMsg(msg || 'Failed to start analysis.');
+      setStatusMsg(typeof msg === 'string' ? msg : 'Failed to start analysis.');
     }
   };
 
-  if (loading) return <div className="min-h-screen bg-gray-950 pt-14 flex items-center justify-center"><LoadingSpinner size="lg" label="Loading product…" /></div>;
-  if (error || !product) return <div className="min-h-screen bg-gray-950 pt-14 flex items-center justify-center text-red-400">{error || 'Product not found.'}</div>;
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-950 pt-14 flex items-center justify-center">
+        <LoadingSpinner size="lg" label="Loading product…" />
+      </div>
+    );
+  }
+  if (error || !product) {
+    return (
+      <div className="min-h-screen bg-gray-950 pt-14 flex items-center justify-center text-red-400">
+        {error || 'Product not found.'}
+      </div>
+    );
+  }
 
-  const hasAnalysis = summary && summary.analysis_status === 'completed';
+  const hasAnalysis = Boolean(
+    summary && (summary.detected_conflicts_count > 0 || (summary.aspect_breakdown && summary.aspect_breakdown.length > 0))
+  );
 
   const statusIcon = {
     idle: null,
@@ -97,9 +113,8 @@ export default function ProductDetailPage() {
   return (
     <div className="min-h-screen bg-gray-950 pt-14">
       <div className="max-w-4xl mx-auto px-4 py-8">
-        {/* Breadcrumb */}
-        <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-gray-500 hover:text-white text-sm mb-6 transition-colors">
-          <ArrowLeft className="w-4 h-4" /> Back
+        <button onClick={() => navigate('/')} className="flex items-center gap-1 text-gray-500 hover:text-white text-sm mb-6 transition-colors">
+          <ArrowLeft className="w-4 h-4" /> Back to Search
         </button>
 
         {/* Product header */}
@@ -109,28 +124,36 @@ export default function ProductDetailPage() {
               <Laptop className="w-7 h-7 text-brand-400" />
             </div>
             <div className="flex-1">
-              <h1 className="text-xl font-bold text-white">{product.name}</h1>
+              <h1 className="text-xl font-bold text-white">{product.title}</h1>
               <p className="text-gray-400 text-sm mt-1">
                 {product.brand} {product.model_number ? `· ${product.model_number}` : ''} · {product.category}
               </p>
-              {product.description && <p className="text-gray-500 text-sm mt-2 line-clamp-3">{product.description}</p>}
+              {product.variants && product.variants.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-3">
+                  {product.variants.map(v => (
+                    <span key={v.id} className="text-xs bg-gray-800 text-gray-300 px-2.5 py-0.5 rounded-full">
+                      {v.raw_variant_string}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Stats row */}
           <div className="grid grid-cols-3 gap-4 mt-6 pt-5 border-t border-gray-800">
             <div className="text-center">
-              <p className="text-2xl font-bold text-white">{reviews.length}</p>
+              <p className="text-2xl font-bold text-white">{reviews.length || product.total_reviews}</p>
               <p className="text-xs text-gray-500 mt-0.5">Reviews</p>
             </div>
             <div className="text-center">
               <p className="text-2xl font-bold text-white">
-                {summary?.avg_rating ? summary.avg_rating.toFixed(1) : '—'}
+                {summary?.average_rating ? summary.average_rating.toFixed(1) : product.average_rating.toFixed(1)}
               </p>
               <p className="text-xs text-gray-500 mt-0.5">Avg Rating</p>
             </div>
             <div className="text-center">
-              <p className="text-2xl font-bold text-orange-400">{summary?.conflict_count ?? '—'}</p>
+              <p className="text-2xl font-bold text-orange-400">{summary?.detected_conflicts_count ?? '—'}</p>
               <p className="text-xs text-gray-500 mt-0.5">Conflicts Found</p>
             </div>
           </div>
@@ -145,7 +168,7 @@ export default function ProductDetailPage() {
               Identify conflicting reviews and get AI-generated explanations for why customers disagree.
             </p>
             <button
-              onClick={handleAnalyze}
+              onClick={() => handleAnalyze(false)}
               disabled={jobStatus === 'pending' || jobStatus === 'running'}
               className="inline-flex items-center gap-2 px-6 py-3 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white rounded-xl font-medium transition-colors"
             >
@@ -158,30 +181,42 @@ export default function ProductDetailPage() {
           </div>
         )}
 
-        {hasAnalysis && (
-          <div className="flex flex-col sm:flex-row gap-3 mb-6">
+        {hasAnalysis && summary && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
             <Link
-              to={`/products/${id}/dashboard`}
-              className="flex-1 flex items-center justify-center gap-2 bg-gray-900 border border-gray-800 hover:border-brand-600 rounded-xl p-4 transition-colors group"
+              to={`/products/${productId}/dashboard`}
+              className="flex items-center gap-3 bg-gray-900 border border-gray-800 hover:border-brand-600 rounded-xl p-4 transition-colors group"
             >
-              <BarChart2 className="w-5 h-5 text-brand-400" />
-              <div className="text-left">
-                <p className="font-medium text-white">Analysis Dashboard</p>
-                <p className="text-xs text-gray-500">Sentiment & aspect breakdown</p>
+              <BarChart2 className="w-5 h-5 text-brand-400 flex-shrink-0" />
+              <div className="text-left min-w-0">
+                <p className="font-medium text-white text-sm">Analysis Dashboard</p>
+                <p className="text-xs text-gray-500 truncate">Sentiment & aspect charts</p>
               </div>
-              <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-brand-400 ml-auto" />
+              <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-brand-400 ml-auto flex-shrink-0" />
             </Link>
 
             <Link
-              to={`/products/${id}/conflicts`}
-              className="flex-1 flex items-center justify-center gap-2 bg-gray-900 border border-gray-800 hover:border-orange-700 rounded-xl p-4 transition-colors group"
+              to={`/products/${productId}/conflicts`}
+              className="flex items-center gap-3 bg-gray-900 border border-gray-800 hover:border-orange-700 rounded-xl p-4 transition-colors group"
             >
-              <AlertTriangle className="w-5 h-5 text-orange-400" />
-              <div className="text-left">
-                <p className="font-medium text-white">Conflict Explorer</p>
-                <p className="text-xs text-gray-500">{summary.conflict_count} conflicts detected</p>
+              <AlertTriangle className="w-5 h-5 text-orange-400 flex-shrink-0" />
+              <div className="text-left min-w-0">
+                <p className="font-medium text-white text-sm">Conflict Explorer</p>
+                <p className="text-xs text-gray-500 truncate">{summary.detected_conflicts_count} conflicts detected</p>
               </div>
-              <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-orange-400 ml-auto" />
+              <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-orange-400 ml-auto flex-shrink-0" />
+            </Link>
+
+            <Link
+              to={`/products/${productId}/insights`}
+              className="flex items-center gap-3 bg-gray-900 border border-gray-800 hover:border-emerald-700 rounded-xl p-4 transition-colors group"
+            >
+              <User className="w-5 h-5 text-emerald-400 flex-shrink-0" />
+              <div className="text-left min-w-0">
+                <p className="font-medium text-white text-sm">Personalized Insights</p>
+                <p className="text-xs text-gray-500 truncate">Tailored to your use case</p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-emerald-400 ml-auto flex-shrink-0" />
             </Link>
           </div>
         )}
@@ -189,11 +224,11 @@ export default function ProductDetailPage() {
         {/* Re-analyze */}
         {hasAnalysis && (
           <button
-            onClick={handleAnalyze}
+            onClick={() => handleAnalyze(true)}
             disabled={jobStatus === 'pending' || jobStatus === 'running'}
             className="flex items-center gap-2 text-sm text-gray-500 hover:text-white transition-colors disabled:opacity-50 mb-6"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Re-run Analysis
+            <RefreshCw className={`w-3.5 h-3.5 ${jobStatus === 'running' ? 'animate-spin' : ''}`} /> Re-run Analysis
             {statusMsg && <span className="text-brand-400 ml-1">{statusMsg}</span>}
           </button>
         )}
@@ -201,20 +236,31 @@ export default function ProductDetailPage() {
         {/* Recent reviews */}
         {reviews.length > 0 && (
           <div>
-            <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">Sample Reviews</h2>
+            <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">
+              Customer Reviews ({reviews.length})
+            </h2>
             <div className="space-y-3">
-              {reviews.slice(0, 5).map(rev => (
+              {reviews.map(rev => (
                 <div key={rev.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    {rev.rating && (
-                      <span className="flex items-center gap-0.5 text-yellow-400 text-sm font-medium">
-                        <Star className="w-3.5 h-3.5 fill-yellow-400" />{rev.rating}
+                  <div className="flex items-center gap-2 mb-2 flex-wrap">
+                    <span className="flex items-center gap-0.5 text-yellow-400 text-sm font-medium">
+                      <Star className="w-3.5 h-3.5 fill-yellow-400" />{rev.rating}
+                    </span>
+                    {rev.variant_details && (
+                      <span className="text-xs bg-gray-800 text-gray-400 px-2 py-0.5 rounded">
+                        {rev.variant_details}
                       </span>
                     )}
-                    {rev.variant && <span className="text-xs bg-gray-800 text-gray-400 px-2 py-0.5 rounded">{rev.variant}</span>}
-                    <span className="text-xs text-gray-600 ml-auto capitalize">{rev.source}</span>
+                    {rev.context && rev.context.primary_use_case !== 'general' && (
+                      <span className="text-xs bg-brand-900/40 text-brand-300 px-2 py-0.5 rounded capitalize">
+                        {rev.context.primary_use_case.replace(/_/g, ' ')} · {rev.context.usage_intensity} intensity
+                      </span>
+                    )}
+                    <span className="text-xs text-gray-600 ml-auto capitalize">
+                      {rev.source_name || 'Curated Dataset'}
+                    </span>
                   </div>
-                  <p className="text-sm text-gray-300 leading-relaxed line-clamp-3">{rev.review_text}</p>
+                  <p className="text-sm text-gray-300 leading-relaxed">{rev.review_text}</p>
                 </div>
               ))}
             </div>

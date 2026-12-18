@@ -31,6 +31,17 @@ app.add_middleware(
 # Include API v1 Router
 app.include_router(api_v1_router, prefix="/api/v1")
 
+@app.get("/", tags=["Root"])
+def root():
+    return {
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "status": "running",
+        "docs": "/docs",
+        "health": "/health",
+        "api_prefix": "/api/v1"
+    }
+
 @app.get("/health", tags=["Health"])
 def health_check():
     return {
